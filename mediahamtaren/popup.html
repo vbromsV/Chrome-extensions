@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Mediahämtaren</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <h1 id="title">Letar …</h1>
+  <button id="settingsBtn" class="quiet" aria-expanded="false" aria-controls="settings">Inställningar</button>
+</header>
+
+<section id="settings" hidden>
+  <label for="format">Spara WebP och AVIF som</label>
+  <select id="format">
+    <option value="original">Originalformat</option>
+    <option value="jpg">JPG</option>
+    <option value="png">PNG</option>
+  </select>
+  <p id="formatHelp">JPG och PNG kräver att Chrome får läsa bilder från alla webbplatser. Chrome frågar dig först.</p>
+  <button id="shortcuts" class="link">Ändra kortkommandon</button>
+</section>
+
+<p id="notice" role="status" hidden></p>
+
+<section id="single" hidden>
+  <div id="singleMedia"></div>
+  <p id="singleStatus" role="status"></p>
+  <p id="singleName"></p>
+  <div class="row">
+    <button id="showFile" class="primary" hidden>Visa i mappen</button>
+    <button id="showAll">Visa allt på sidan</button>
+  </div>
+</section>
+
+<section id="list" hidden>
+  <div class="filters">
+    <div id="kinds" role="group" aria-label="Visa">
+      <button data-kind="all" aria-pressed="true">Alla</button>
+      <button data-kind="image" aria-pressed="false">Bilder</button>
+      <button data-kind="video" aria-pressed="false">Filmer</button>
+    </div>
+    <label id="smallLabel"><input type="checkbox" id="small"> <span id="smallText"></span></label>
+  </div>
+  <ul id="grid"></ul>
+</section>
+
+<footer id="footer" hidden>
+  <button id="clear" class="quiet" hidden>Avmarkera</button>
+  <button id="download" class="primary"></button>
+</footer>
+<script src="popup.js"></script>
+</body>
+</html>
