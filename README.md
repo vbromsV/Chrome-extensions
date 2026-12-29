@@ -11,7 +11,8 @@ Laddar ner bilder och filmklipp från fliken du är på, i högsta upplösning s
 4. Klicka på pusselbiten i Chrome och fäst Mediahämtaren.
 
 ### Använda
-- **Klick på ikonen eller Alt+A:** finns en bild eller film laddas den ner direkt. Finns flera visas en lista.
+- **Klick på ikonen eller Alt+A:** finns en bild eller film laddas den ner direkt. Finns flera visas en lista med det du ser på skärmen först. Dominerar en bild visas den stor överst, och Enter laddar ner den.
+- **Peka ut på sidan:** knapp i listan. Klicka på bilden direkt på webbsidan, håll Shift för att ta flera.
 - **Alt+S:** laddar ner bilden eller filmen under muspekaren.
 
 Filerna hamnar i Hämtade filer, i en undermapp per webbplats. Kortkommandon ändras på `chrome://extensions/shortcuts`.

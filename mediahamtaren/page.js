@@ -38,9 +38,29 @@
     return out;
   }
 
+  // Hur många skärmpixlar av elementet användaren ser just nu. 0 om det ligger utanför eller bakom något.
+  function viewArea(el, r) {
+    const left = Math.max(r.left, 0);
+    const top = Math.max(r.top, 0);
+    const w = Math.min(r.right, innerWidth) - left;
+    const h = Math.min(r.bottom, innerHeight) - top;
+    if (w <= 0 || h <= 0 || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return 0;
+    const stack = el.getRootNode().elementsFromPoint?.(left + w / 2, top + h / 2) || [];
+    const at = stack.indexOf(el);
+    for (const above of stack.slice(0, Math.max(at, 0))) {
+      if (el.contains(above)) continue;
+      // En annan bild eller en mörk bakgrund ovanpå betyder oftast att en bild är uppklickad
+      if (/^(img|video)$/.test(above.localName)) return 0;
+      const color = getComputedStyle(above).backgroundColor;
+      const alpha = color === 'transparent' ? 0 : parseFloat(color.match(/[,/]\s*([\d.]+)\)$/)?.[1] ?? 1);
+      if (color.startsWith('rgb(') || alpha >= 0.4) return 0;
+    }
+    return w * h;
+  }
+
   function item(kind, urls, el, extra) {
     const r = el ? el.getBoundingClientRect() : { width: 0, height: 0 };
-    return { kind, urls, key: C.key(urls[0]), w: 0, h: 0, shownW: r.width, shownH: r.height, thumb: urls[urls.length - 1], ...extra };
+    return { kind, urls, key: C.key(urls[0]), w: 0, h: 0, shownW: r.width, shownH: r.height, view: el ? viewArea(el, r) : 0, background: false, thumb: urls[urls.length - 1], ...extra };
   }
 
   function fromImage(img) {
@@ -77,7 +97,7 @@
     if (!bg || bg === 'none') return [];
     return [...bg.matchAll(/url\("((?:[^"\\]|\\.)*)"\)/g)].map((m) => {
       const shown = absolute(m[1].replace(/\\(.)/g, '$1'));
-      return shown && item('image', limit(candidates([shown]), shown), el, { thumb: shown });
+      return shown && item('image', limit(candidates([shown]), shown), el, { thumb: shown, background: true });
     }).filter(Boolean);
   }
 
@@ -100,6 +120,7 @@
       if (!old) { byKey.set(it.kind + it.key, it); continue; }
       old.urls = [...new Set([...old.urls, ...it.urls])].slice(0, MAX_CANDIDATES + 2);
       if (it.w * it.h > old.w * old.h) { old.w = it.w; old.h = it.h; }
+      old.view = Math.max(old.view, it.view);
       if (it.shownW * it.shownH > old.shownW * old.shownH) { old.shownW = it.shownW; old.shownH = it.shownH; }
     }
     return [...byKey.values()];
@@ -167,6 +188,84 @@
       node = node.parentElement || node.getRootNode().host;
     }
     return null;
+  }
+
+  function stackAt(root, x, y) {
+    return root.elementsFromPoint(x, y).flatMap((el) => {
+      const shadow = rootOf(el);
+      return shadow && shadow !== root ? [...stackAt(shadow, x, y).filter((e) => e.getRootNode() === shadow), el] : [el];
+    });
+  }
+
+  function mediaAt(x, y) {
+    const stack = stackAt(document, x, y);
+    const inside = (el) => { const r = el.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+    const isMedia = (el) => /^(img|video|image)$/.test(el.localName);
+    const el = stack.find(isMedia) || [...document.querySelectorAll('img,video')].find(inside)
+      || stack.find((e) => e !== document.body && e !== document.documentElement && fromBackground(e).length);
+    if (!el) return null;
+    if (el.localName === 'video' && isStream(el)) return { el, stream: true };
+    const it = fromElement(el)[0];
+    return it ? { el, item: it } : null;
+  }
+
+  // Användaren pekar ut mediet på sidan. Klicket når aldrig sidan, så inga länkar öppnas.
+  function startPick() {
+    globalThis.__mhStopPick?.();
+    const host = document.createElement('div');
+    host.id = 'mediahamtaren-pick';
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = `
+      div { position: fixed; box-sizing: border-box; font: 500 14px/1.4 system-ui, sans-serif; color: #fff; }
+      .frame { border: 3px solid #64d0b3; outline: 1px solid #1d2327; background: rgb(100 208 179 / .15); }
+      .bar { top: 12px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px; background: #1d2327;
+        border: 1px solid #4b565d; box-shadow: 0 4px 18px rgb(0 0 0 / .35); }`;
+    const frame = document.createElement('div');
+    frame.className = 'frame';
+    frame.hidden = true;
+    frame.style.display = 'none';
+    shadow.append(style, frame);
+    if (window === top) {
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      bar.setAttribute('role', 'status');
+      bar.textContent = 'Klicka på det du vill ladda ner. Håll Shift för att ta flera. Esc avslutar.';
+      shadow.append(bar);
+    }
+    (document.fullscreenElement || document.documentElement).append(host);
+
+    let waiting = false;
+    let last = null;
+    const draw = () => {
+      waiting = false;
+      const hit = last && mediaAt(last.x, last.y);
+      frame.style.display = hit ? 'block' : 'none';
+      if (!hit) return;
+      const r = hit.el.getBoundingClientRect();
+      Object.assign(frame.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    };
+    const redraw = () => { if (!waiting) { waiting = true; requestAnimationFrame(draw); } };
+    const stop = () => { ac.abort(); host.remove(); globalThis.__mhStopPick = null; };
+    const end = () => { stop(); chrome.runtime.sendMessage({ type: 'pickEnd' }).catch(() => {}); };
+    const block = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+    const ac = new AbortController();
+    const on = (type, fn) => window.addEventListener(type, fn, { capture: true, passive: false, signal: ac.signal });
+    on('mousemove', (e) => { last = { x: e.clientX, y: e.clientY }; redraw(); });
+    on('mouseout', (e) => { if (!e.relatedTarget) { last = null; redraw(); } });
+    on('scroll', redraw);
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick']) on(type, (e) => { if (e.button === 0) block(e); });
+    on('click', (e) => {
+      block(e);
+      const hit = mediaAt(e.clientX, e.clientY);
+      if (!hit) return;
+      if (hit.stream) toast('Filmen strömmas i småbitar och går inte att ladda ner ännu.', 'error');
+      else chrome.runtime.sendMessage({ type: 'picked', item: hit.item }).catch(() => {});
+      if (!e.shiftKey) end();
+    });
+    on('keydown', (e) => { if (e.key === 'Escape') { block(e); end(); } });
+    globalThis.__mhStopPick = stop;
   }
 
   // Läser måtten så fort filhuvudet kommit och avbryter sedan laddningen.
@@ -252,5 +351,5 @@
     if (state !== 'busy') setTimeout(() => host.remove(), state === 'error' ? 5000 : 2500);
   }
 
-  globalThis.__mh = { scan, hovered, probe, fetchBlob, clickDownload, toast };
+  globalThis.__mh = { scan, hovered, startPick, probe, fetchBlob, clickDownload, toast };
 })();

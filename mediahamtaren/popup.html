@@ -35,6 +35,7 @@
 </section>
 
 <section id="list" hidden>
+  <button id="pick">Peka ut på sidan i stället</button>
   <div class="filters">
     <div id="kinds" role="group" aria-label="Visa">
       <button data-kind="all" aria-pressed="true">Alla</button>
@@ -43,12 +44,17 @@
     </div>
     <label id="smallLabel"><input type="checkbox" id="small"> <span id="smallText"></span></label>
   </div>
-  <ul id="grid"></ul>
+  <div id="scroll">
+    <h2 id="viewTitle">Syns på skärmen nu</h2>
+    <ul id="grid"></ul>
+    <button id="restBtn" class="quiet" aria-controls="rest"></button>
+    <ul id="rest"></ul>
+  </div>
 </section>
 
 <footer id="footer" hidden>
   <button id="clear" class="quiet" hidden>Avmarkera</button>
-  <button id="download" class="primary"></button>
+  <button id="download"></button>
 </footer>
 <script src="popup.js"></script>
 </body>

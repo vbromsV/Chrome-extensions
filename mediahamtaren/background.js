@@ -135,13 +135,23 @@ async function downloadItem(item, tabId, folder) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (msg.type === 'picked') {
+    const { tab } = sender;
+    saveItem({ id: tab.id, url: tab.url || sender.url }, msg.item, sender.frameId);
+    return undefined;
+  }
+  if (msg.type === 'pickEnd') {
+    chrome.scripting.executeScript({ target: { tabId: sender.tab.id, allFrames: true }, func: () => globalThis.__mhStopPick?.() }).catch(() => {});
+    return undefined;
+  }
   if (msg.type !== 'download') return undefined;
   downloadItem(msg.item, msg.tabId, folderFor(msg.pageUrl)).then(reply, () => reply({ ok: false }));
   return true;
 });
 
+const say = (tab, text, state) => inPage(tab.id, 0, (t, s) => globalThis.__mh?.toast(t, s), [text, state]);
+
 async function saveHovered(tab) {
-  const say = (text, state) => inPage(tab.id, 0, (t, s) => globalThis.__mh?.toast(t, s), [text, state]);
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['candidates.js', 'page.js'] });
   } catch {
@@ -155,20 +165,24 @@ async function saveHovered(tab) {
   const hits = results.filter((r) => r.result);
   const hit = hits.find((r) => r.result.item) || hits.find((r) => r.result.stream) || hits[0];
   if (!hit?.result.item) {
-    await say(hit?.result.stream ? 'Filmen strömmas i småbitar och går inte att ladda ner ännu.'
+    await say(tab, hit?.result.stream ? 'Filmen strömmas i småbitar och går inte att ladda ner ännu.'
       : hit?.result.inFrame ? 'Innehållet ligger i en inbäddad sida. Öppna den i en egen flik och försök igen.'
         : 'Ingen bild eller film under muspekaren.', 'error');
     return;
   }
-  const { item } = hit.result;
-  await say('Letar efter största versionen …', 'busy');
-  const sizes = await inPage(tab.id, hit.frameId, (u, k) => globalThis.__mh.probe(u, k), [item.urls, item.kind]) || [];
+  await saveItem(tab, hit.result.item, hit.frameId);
+}
+
+// Letar upp största versionen, laddar ner och berättar i sidan hur det gick.
+async function saveItem(tab, item, frameId) {
+  await say(tab, 'Letar efter största versionen …', 'busy');
+  const sizes = await inPage(tab.id, frameId, (u, k) => globalThis.__mh.probe(u, k), [item.urls, item.kind]) || [];
   if (sizes.length) item.urls = sizes.map((s) => s.url);
-  const r = await downloadItem({ ...item, frameId: hit.frameId }, tab.id, folderFor(tab.url));
+  const r = await downloadItem({ ...item, frameId }, tab.id, folderFor(tab.url));
   const size = sizes[0]?.w ? ` (${sizes[0].w} × ${sizes[0].h})` : '';
-  if (r.cancelled) await say('Nedladdningen avbröts.', 'error');
-  else if (r.ok) await say(`Laddar ner ${r.filename.split('/').pop()}${size}`, 'ok');
-  else await say('Det gick inte att ladda ner. Sajten blockerar filen.', 'error');
+  if (r.cancelled) await say(tab, 'Nedladdningen avbröts.', 'error');
+  else if (r.ok) await say(tab, `Laddar ner ${r.filename.split('/').pop()}${size}`, 'ok');
+  else await say(tab, 'Det gick inte att ladda ner. Sajten blockerar filen.', 'error');
 }
 
 chrome.commands.onCommand.addListener((command, tab) => {

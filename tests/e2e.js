@@ -1,6 +1,6 @@
 // Kör allt: node tests/e2e.js   (kräver playwright, xvfb, xdotool och ffmpeg)
 // Varje grupp får en egen skärm och profil, och grupperna körs samtidigt.
-const GROUPS = ['direkt', 'lista', 'kortkommando', 'format'];
+const GROUPS = ['direkt', 'lista', 'kortkommando', 'format', 'hitta'];
 const group = process.argv[2];
 if (!group) {
   const { spawn } = require('node:child_process');
@@ -58,6 +58,10 @@ const pages = {
   '/brus': '<img src=/brus.webp>',
   '/strom': '<video src="blob:x"></video><img src=/b.jpg>',
   '/skydd': '<img src=/skydd.jpg>',
+  '/uppklickad': `<body style="margin:0">${'<img src="/foto-300x200.jpg"><img src=/c.jpg width=200><img src=/bg.png width=300>'}
+    <div style="position:fixed;inset:0;background:rgba(0,0,0,.8)"><img src=/b.jpg style="position:absolute;left:200px;top:100px;width:800px"></div>`,
+  '/lank': `<body style="margin:0"><a href=/tom><div style="position:relative;width:600px"><img src=/b.jpg width=600><div style="position:absolute;inset:0"></div></div></a>
+    <img src=/c.jpg width=200><img src=/bg.png width=300>`,
   '/tom': '<p>Bara text',
 };
 const server = http.createServer((q, s) => {
@@ -210,6 +214,40 @@ const server = http.createServer((q, s) => {
         key('Tab'); await wait(150); key('Return');
         const answer = await until(() => sw.evaluate(async () => (await chrome.permissions.contains({ origins: ['<all_urls>'] })) && (await chrome.storage.local.get('format')).format), 'godkännandet');
         assert.equal(answer, 'jpg');
+      });
+    },
+    hitta: async () => {
+      await step('uppklickad bild överst, resten hopfälld, Enter laddar ner', async () => {
+        await open('/uppklickad'); const p = await popup(); await wait(400);
+        assert.match(await p.text('.hero .caption'), /1600 × 900/);
+        assert.equal(await p.run("document.querySelectorAll('.tile').length"), 1);
+        assert.equal(await p.text('#restBtn'), 'Visa resten av sidan (3)');
+        key('Return'); await finished(1); await wait(400);
+        only(await list(), 'b.jpg', files['/b.jpg']);
+        await p.click('#restBtn');
+        assert.equal(await p.run("document.querySelectorAll('.tile').length"), 4);
+      });
+      const pick = async () => {
+        await open('/lank'); const p = await popup();
+        p.click('#pick').catch(() => {});
+        await until(() => page.locator('#mediahamtaren-pick').count(), 'utpekningen'); await wait(400);
+      };
+      const click = (x, y) => execFileSync('xdotool', ['mousemove', x, y, 'sleep', '0.3', 'click', '1']);
+      await step('peka ut laddar ner utan att följa länken', async () => {
+        await pick();
+        execFileSync('xdotool', ['mousemove', '300', '250']); await wait(300);
+        if (shots) execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'x11grab', '-video_size', '1280x900', '-i', process.env.DISPLAY, '-frames:v', '1', path.join(shots, 'peka.png')]);
+        click('300', '250'); await finished(1); await wait(500);
+        only(await list(), 'b.jpg', files['/b.jpg']);
+        assert.ok(page.url().endsWith('/lank'));
+        assert.equal(await page.locator('#mediahamtaren-pick').count(), 0);
+      });
+      await step('peka ut flera med shift och avsluta med esc', async () => {
+        await pick();
+        execFileSync('xdotool', ['keydown', 'shift']); click('300', '250'); await wait(300); click('100', '550'); execFileSync('xdotool', ['keyup', 'shift']);
+        await finished(2);
+        assert.deepEqual((await list()).map((d) => path.basename(d.file)).sort(), ['b.jpg', 'c.jpg']);
+        key('Escape'); await until(async () => !await page.locator('#mediahamtaren-pick').count(), 'avslut');
       });
     },
     format: async () => {

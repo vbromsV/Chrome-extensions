@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { tab: null, items: [], streams: 0, kind: 'all', small: false, scanning: true, listing: false };
+const state = { tab: null, items: [], streams: 0, kind: 'all', small: false, scanning: true, listing: false, rest: false };
 
 const area = (i) => i.w * i.h;
 // Ikoner och loggor: små filer, eller små på skärmen utan någon större version bakom.
@@ -9,9 +9,19 @@ function isSmall(i) {
   const shown = Math.max(i.shownW, i.shownH);
   return Math.min(i.w, i.h) < 100 || area(i) < 40000 || (shown > 0 && shown < 100 && Math.max(i.w, i.h) < 600);
 }
-const visible = () => state.items
-  .filter((i) => (state.kind === 'all' || i.kind === state.kind) && (state.small || !isSmall(i)))
-  .sort((a, b) => area(b) - area(a));
+// Delar upp listan efter vad användaren ser: huvudbilden, övrigt på skärmen (i sidans ordning) och resten (störst först).
+function groups() {
+  const match = state.items.filter((i) => (state.kind === 'all' || i.kind === state.kind) && (state.small || !isSmall(i)));
+  const inView = match.filter((i) => i.view > 0);
+  const rest = match.filter((i) => !i.view).sort((a, b) => area(b) - area(a));
+  // Bakgrunder täcker ofta mycket men är sällan det man är ute efter
+  const weight = (i) => i.view * (i.background ? 0.3 : 1);
+  const [first, second] = [...inView].sort((a, b) => weight(b) - weight(a));
+  const hero = first && !isSmall(first) && (!second || weight(second) < weight(first) * 0.6) ? first : null;
+  if (hero) inView.splice(0, inView.length, hero, ...inView.filter((i) => i !== hero));
+  return { hero, inView, rest, open: state.rest || !inView.length };
+}
+const visible = () => { const g = groups(); return g.open ? [...g.inView, ...g.rest] : g.inView; };
 
 function typeOf(item) {
   const url = item.urls[0];
@@ -57,7 +67,7 @@ async function download(item) {
 
 function buildTile(item) {
   const li = document.createElement('li');
-  li.innerHTML = '<button class="tile"><span class="media"></span><span class="caption"></span></button>'
+  li.innerHTML = '<button class="tile"><span class="media"></span><span class="go">Ladda ner</span><span class="caption"></span></button>'
     + '<label class="pick"><input type="checkbox"></label>';
   li.querySelector('.media').append(media(item));
   li.querySelector('.tile').onclick = () => download(item);
@@ -96,13 +106,15 @@ function renderFooter() {
   const picked = shown.filter((i) => i.selected);
   $('footer').hidden = !state.listing || !shown.length;
   $('clear').hidden = !picked.length;
-  $('download').textContent = picked.length ? `Ladda ner valda (${picked.length})` : `Ladda ner alla (${shown.length})`;
+  $('download').textContent = picked.length ? `Ladda ner valda (${picked.length})` : `Ladda ner alla som visas (${shown.length})`;
+  $('download').classList.toggle('primary', picked.length > 0 || !groups().hero);
 }
 
 function renderList() {
   state.listing = true;
   $('single').hidden = true;
   $('list').hidden = false;
+  const { hero, inView, rest, open } = groups();
   const shown = visible();
   const all = state.items.filter((i) => state.small || !isSmall(i));
   const videos = all.filter((i) => i.kind === 'video').length;
@@ -115,8 +127,17 @@ function renderList() {
   $('smallLabel').hidden = !small;
   $('smallText').textContent = `Visa även små bilder (${small})`;
   for (const i of shown) if (!i.el) buildTile(i);
-  $('grid').replaceChildren(...shown.map((i) => i.el));
-  $('grid').hidden = !shown.length;
+  const focused = document.activeElement;
+  for (const i of shown) i.el.classList.toggle('hero', i === hero);
+  $('grid').replaceChildren(...inView.map((i) => i.el));
+  $('rest').replaceChildren(...(open ? rest.map((i) => i.el) : []));
+  $('viewTitle').hidden = !inView.length;
+  $('restBtn').hidden = !inView.length || !rest.length;
+  $('restBtn').textContent = open ? 'Dölj resten av sidan' : `Visa resten av sidan (${rest.length})`;
+  $('restBtn').setAttribute('aria-expanded', String(open));
+  $('pick').hidden = !shown.length;
+  if (focused !== document.body && focused.isConnected) focused.focus();
+  else if (hero && !state.scanning) hero.el.querySelector('.tile').focus(); // Enter laddar ner huvudbilden
   renderFooter();
   const notes = [];
   if (state.streams) notes.push('Sidan har film som strömmas i småbitar. Den går inte att ladda ner ännu.');
@@ -232,6 +253,11 @@ $('download').onclick = async () => {
   $('download').disabled = false;
 };
 $('clear').onclick = () => { for (const i of state.items) { i.selected = false; updateTile(i); } renderFooter(); };
+$('restBtn').onclick = () => { state.rest = !state.rest; renderList(); };
+$('pick').onclick = async () => {
+  await chrome.scripting.executeScript({ target: { tabId: state.tab.id, allFrames: true }, func: () => globalThis.__mh.startPick() });
+  window.close();
+};
 $('showAll').onclick = renderList;
 $('kinds').onclick = (e) => { if (e.target.dataset.kind) { state.kind = e.target.dataset.kind; renderList(); } };
 $('small').onchange = (e) => { state.small = e.target.checked; renderList(); };
